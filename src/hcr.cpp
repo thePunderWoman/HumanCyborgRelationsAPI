@@ -375,6 +375,49 @@ void HCRVocalizer::processCommands(char* input)
         state_cha = getValue(response,',',10).toInt();
         state_chb = getValue(response,',',11).toInt();
     }
+    else if (qC.equals((String)"QL"))
+    {
+        if (hcrParseWAVInfo(input, _wavInfo) && _wavInfoCallback)
+        {
+            _wavInfoCallback(_wavInfo);
+        }
+    }
+}
+
+// Reads a decimal integer from s (optionally negative) up to the next comma.
+// Returns a pointer just past that comma, or nullptr if the field is empty,
+// has anything but digits, or has no comma after it.
+static const char *parseIntField(const char *s, long &value)
+{
+    bool negative = (*s == '-');
+    if (negative) s++;
+    if (*s < '0' || *s > '9') return nullptr;
+    long v = 0;
+    while (*s >= '0' && *s <= '9') {
+        v = v * 10 + (*s - '0');
+        s++;
+    }
+    if (*s != ',') return nullptr;
+    value = negative ? -v : v;
+    return s + 1;
+}
+
+bool hcrParseWAVInfo(const char *reply, HCRWAVInfo &out)
+{
+    if (reply == nullptr || strncmp(reply, "QL,", 3) != 0) return false;
+
+    long index, number, duration;
+    const char *p = parseIntField(reply + 3, index);
+    if (p) p = parseIntField(p, number);
+    if (p) p = parseIntField(p, duration);
+    if (!p) return false;
+
+    // Commas in file names aren't escaped: the rest of the reply is the name.
+    out.index = index;
+    out.number = (int)number;
+    out.duration = duration;
+    out.name = String(p);
+    return true;
 }
 
 //----------------------------------------------------
@@ -568,6 +611,22 @@ int HCRVocalizer::GetPlayingWAV(int ch) {
         wavplaying = state_chv;
     };
     return wavplaying;
+}
+
+void HCRVocalizer::RequestWAVInfo(long index)
+{
+    if (index < 0 || index > 99999) return;
+    sendCommand("QL" + String(index));
+}
+
+const HCRWAVInfo &HCRVocalizer::GetWAVInfo(void)
+{
+    return _wavInfo;
+}
+
+void HCRVocalizer::onWAVInfo(HCRWAVInfoCallback callback)
+{
+    _wavInfoCallback = callback;
 }
 
 float HCRVocalizer::getVolume(int ch)
