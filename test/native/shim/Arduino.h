@@ -63,9 +63,17 @@ private:
 
 class HardwareSerial {
 public:
+    // Bytes the device "sends back"; tests append to it, read() consumes it.
+    std::string inbound;
+
     void begin(long) {}
-    bool available() { return false; }
-    int read() { return -1; }
+    bool available() { return !inbound.empty(); }
+    int read() {
+        if (inbound.empty()) return -1;
+        int c = (unsigned char)inbound[0];
+        inbound.erase(0, 1);
+        return c;
+    }
     void print(const String &) {}
     void print(const char *) {}
     void print(char) {}

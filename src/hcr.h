@@ -37,7 +37,12 @@ public:
 #endif
 #include <Wire.h>
 
-#define HCR_BUFFER_SIZE 32
+// Holds one reply frame from the vocalizer. 64 fits a full <QD> reply and a
+// <QL> reply with a file name of up to about 38 characters; longer replies are
+// cut off at this length.
+#ifndef HCR_BUFFER_SIZE
+#define HCR_BUFFER_SIZE 64
+#endif
 
 #ifndef HCR_BAUD_RATE
 #define HCR_BAUD_RATE 9600
@@ -98,6 +103,38 @@ public:
      */
     virtual bool send(const char *command) = 0;
 };
+
+/*!
+    @brief  One entry of the SD card's WAV file list, as reported by the
+            vocalizer's <QLn> query (firmware v7 and later).
+*/
+struct HCRWAVInfo
+{
+    /** The list position that was asked for, echoed back; -1 until a reply arrives */
+    long index = -1;
+    /** The file's four-digit number (0012 gives 12), the number PlayWAV takes; -1 past the end of the list */
+    int number = -1;
+    /** Length in milliseconds, rounded down; -1 if the file isn't 16-bit 44.1 kHz PCM or its header can't be read */
+    long duration = -1;
+    /** The full file name, e.g. "0012 beep.wav"; empty past the end of the list */
+    String name;
+
+    /** True if this entry names a file, false if the index was past the end of the list */
+    bool exists() const { return number >= 0; }
+};
+
+/**
+ * @brief Parse a <QL> reply into an HCRWAVInfo.
+ *
+ * @param reply the reply without its angle brackets, e.g.
+ *        "QL,0,12,1500,0012 beep.wav". File names may contain commas, so
+ *        everything after the fourth comma is the name.
+ * @param out filled in on success, untouched otherwise
+ * @return true if reply is a well-formed QL reply
+ */
+bool hcrParseWAVInfo(const char *reply, HCRWAVInfo &out);
+
+typedef void (*HCRWAVInfoCallback)(const HCRWAVInfo &info);
 
 class HCRVocalizer
 {
@@ -345,6 +382,35 @@ public:
     int GetPlayingWAV(int ch);
 
     /**
+     * @brief Asks the vocalizer for entry `index` of the SD card's WAV file
+     * list (firmware v7 and later; older firmware ignores it). The reply
+     * arrives through update(): read it with GetWAVInfo() or have it passed
+     * to the callback set with onWAVInfo().
+     *
+     * Entries are in the card's directory order, not sorted. Valid indexes
+     * are 0 to GetWAVCount() - 1; past the end, the reply has exists() false.
+     *
+     * @param index the list position, 0 to 99999; anything else sends nothing
+     */
+    void RequestWAVInfo(long index);
+
+    /**
+     * @brief The most recent WAV list entry received. Check its index
+     * against the one requested, and exists() for the end of the list.
+     *
+     * @return const HCRWAVInfo&
+     */
+    const HCRWAVInfo &GetWAVInfo(void);
+
+    /**
+     * @brief Call `callback` with each WAV list entry as it arrives, so a
+     * sketch can list every file without polling. Pass nullptr to stop.
+     *
+     * @param callback the function to call
+     */
+    void onWAVInfo(HCRWAVInfoCallback callback);
+
+    /**
      * @brief Retrieves the volume level of the specified channel
      * 
      * @param e the audio channel (CH_V|CH_A|CH_B)
@@ -378,6 +444,8 @@ private:
     int _serialBaud;
     int connectionType;
     HCRTransport *_externalTransport = nullptr;
+    HCRWAVInfo _wavInfo;
+    HCRWAVInfoCallback _wavInfoCallback = nullptr;
 
     void transmit(String command);
     void transmit(String command, bool retry);
@@ -392,7 +460,7 @@ protected:
     char hcrstartMarker = '<';
     char hcrendMarker = '>';
     char cmdBuffer[HCR_BUFFER_SIZE];
-    unsigned cmdPos;
+    unsigned cmdPos = 0;
     byte connection;
     int refreshSpeed;
     int emote_happy;
